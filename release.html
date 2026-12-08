@@ -69,6 +69,7 @@
 <nav class="sidebar" id="sidebar">
   <div class="nav-section">
     <span class="nav-section-title">Другие релизы</span>
+    <a href="release.html?v=7.22.0" class="nav-link" id="nav-7.22.0">v7.22.0</a>
     <a href="release.html?v=7.21.0" class="nav-link" id="nav-7.21.0">v7.21.0</a>
     <a href="release.html?v=7.20.0" class="nav-link" id="nav-7.20.0">v7.20.0</a>
     <a href="release.html?v=7.19.0" class="nav-link" id="nav-7.19.0">v7.19.0</a>
@@ -216,7 +217,9 @@
 
     // 1) Ставим id ВСЕМ h1–h4 внутри контента — чтобы ссылки из MD
     //    вида [раздел](#работа-с-формами) действительно работали.
-    //    Алгоритм slug совпадает с GFM.
+    //    Алгоритм slug совпадает с GFM. Если перед заголовком в MD стоит
+    //    явный пустой якорь <a id="..."></a> с тем же id (для IDE/Markdown-просмотрщиков),
+    //    убираем дубль, чтобы id был ровно один — на самом заголовке h1–h4.
     const used = Object.create(null);
     content.querySelectorAll('h1, h2, h3, h4').forEach(h => {
       let slug = slugify(h.textContent);
@@ -227,7 +230,36 @@
         finalSlug = slug + '-' + (n++);
       }
       used[finalSlug] = true;
+      content.querySelectorAll('a[id]').forEach(anchor => {
+        if (anchor.id === finalSlug && !anchor.textContent.trim()) {
+          const parent = anchor.parentElement;
+          anchor.remove();
+          if (parent && parent.tagName === 'P' && !parent.textContent.trim() && !parent.children.length) {
+            parent.remove();
+          }
+        }
+      });
       h.id = finalSlug;
+    });
+
+    // 1б) Переписываем относительные ссылки на MD-файлы в URL страниц сайта
+    //     и декодируем percent-encoded кириллицу в якорных ссылках marked.js.
+    content.querySelectorAll('a[href]').forEach(a => {
+      const rawHref = a.getAttribute('href') || '';
+      if (/^GUIDE\.md(#.*)?$/i.test(rawHref)) {
+        a.setAttribute('href', rawHref.replace(/^GUIDE\.md/i, 'guide.html'));
+        return;
+      }
+      const relMatch = rawHref.match(/^RELEASE-(\d+\.\d+\.\d+)\.md(#.*)?$/i);
+      if (relMatch) {
+        a.setAttribute('href', 'release.html?v=' + relMatch[1] + (relMatch[2] || ''));
+        return;
+      }
+      if (rawHref.startsWith('#')) {
+        try {
+          a.setAttribute('href', '#' + decodeURIComponent(rawHref.slice(1)));
+        } catch (e) {}
+      }
     });
 
     // 2) Убираем <hr>, стоящие прямо перед якорным h2 — они дают
@@ -247,8 +279,8 @@
     // 3) Строим TOC в сайдбаре из h2 (+ h3 как подпункты .sub)
     buildToc(content);
 
-    // 4) Scrollspy (копия логики из guide.html)
-    initScrollspy();
+    // 4) Scrollspy + надёжные переходы по якорным ссылкам (включая прямое открытие с #hash)
+    initScrollspy(content);
   })();
 
   function renderError(msg) {
@@ -275,7 +307,7 @@
     section.style.display = '';
   }
 
-  function initScrollspy() {
+  function initScrollspy(contentEl) {
     const navLinks = document.querySelectorAll('.nav-link');
     const idToLink = {};
     navLinks.forEach(link => {
@@ -295,6 +327,42 @@
       });
       if (id && idToLink[id]) idToLink[id].classList.add('active');
     }
+    function resolveAnchorTarget(rawHash) {
+      if (!rawHash) return null;
+      const stripped = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
+      if (!stripped) return null;
+      let target = document.getElementById(stripped);
+      if (!target) {
+        try {
+          const decoded = decodeURIComponent(stripped);
+          target = document.getElementById(decoded);
+        } catch (e) {}
+      }
+      return target;
+    }
+    function scrollToAnchor(rawHash, updateUrl) {
+      const target = resolveAnchorTarget(rawHash);
+      if (!target) return false;
+      setActive(target.id);
+      scrollspyLockedUntil = Date.now() + 800;
+      target.scrollIntoView({ behavior: 'auto', block: 'start' });
+      if (updateUrl) {
+        try {
+          history.pushState(null, '', '#' + target.id);
+        } catch (e) {
+          window.location.hash = target.id;
+        }
+      }
+      const sidebar = document.getElementById('sidebar');
+      const overlay = document.getElementById('sidebarOverlay');
+      const hamb = document.getElementById('hamburger');
+      if (sidebar && sidebar.classList.contains('open')) {
+        sidebar.classList.remove('open');
+        if (overlay) overlay.classList.remove('active');
+        if (hamb) hamb.classList.remove('active');
+      }
+      return true;
+    }
     function updateActiveNav() {
       if (Date.now() < scrollspyLockedUntil) return;
       let current = '';
@@ -309,16 +377,31 @@
       }
       setActive(current);
     }
-    navLinks.forEach(link => {
-      link.addEventListener('click', () => {
-        const href = link.getAttribute('href');
-        if (href && href.startsWith('#')) {
-          setActive(href.slice(1));
-          scrollspyLockedUntil = Date.now() + 800;
+
+    // Перехватываем клики по всем внутристраничным якорным ссылкам —
+    // как из левого сайдбара, так и из встроенного «## Содержание» в тексте релиза.
+    const allAnchorLinks = Array.from(navLinks).concat(
+      contentEl ? Array.from(contentEl.querySelectorAll('a[href^="#"]')) : []
+    );
+    allAnchorLinks.forEach(link => {
+      const href = link.getAttribute('href');
+      if (!href || !href.startsWith('#')) return;
+      link.addEventListener('click', (e) => {
+        if (scrollToAnchor(href, true)) {
+          e.preventDefault();
         }
       });
     });
+
+    window.addEventListener('hashchange', () => {
+      if (window.location.hash) scrollToAnchor(window.location.hash, false);
+    });
     window.addEventListener('scroll', updateActiveNav, { passive: true });
+
+    // Если страница открыта сразу с #якорем — прокручиваем после асинхронной загрузки MD.
+    if (window.location.hash && scrollToAnchor(window.location.hash, false)) {
+      return;
+    }
     updateActiveNav();
   }
 </script>
