@@ -69,6 +69,7 @@
 <nav class="sidebar" id="sidebar">
   <div class="nav-section">
     <span class="nav-section-title">Другие релизы</span>
+    <a href="release.html?v=7.23.0" class="nav-link" id="nav-7.23.0">v7.23.0</a>
     <a href="release.html?v=7.22.0" class="nav-link" id="nav-7.22.0">v7.22.0</a>
     <a href="release.html?v=7.21.0" class="nav-link" id="nav-7.21.0">v7.21.0</a>
     <a href="release.html?v=7.20.0" class="nav-link" id="nav-7.20.0">v7.20.0</a>
@@ -335,7 +336,8 @@
       if (!target) {
         try {
           const decoded = decodeURIComponent(stripped);
-          target = document.getElementById(decoded);
+          // В Obsidian фрагмент ссылки — точное название раздела. Старые id имеют приоритет.
+          target = document.getElementById(decoded) || sections.find(h => h.textContent.trim() === decoded);
         } catch (e) {}
       }
       return target;
